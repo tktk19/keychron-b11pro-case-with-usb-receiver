@@ -68,7 +68,6 @@ DG_PLUG_C = 0.10     # コネクタと口のすき間 (片側)。2026-12-04 の�
 CRUSH_H = 0.15       # 山がコネクタに食い込む量 (★試し刷りで決める。0.10 / 0.15 / 0.20 を比べる)
 CRUSH_R = 0.5        # 山の丸みの半径
 CRUSH_X = 3.5        # 山の位置 (コネクタの幅の真ん中から ±)
-PUSH_R = 2.0         # USB の口の試し刷りの、裏から押し出す穴の半径
 CRUSH_IN = 1.5       # 山はコネクタの穴の入口から CRUSH_IN 奥から始める (差し始めを楽に)
 DG_C = 0.25          # 飛び出した部分と凹みのすき間 (片側)
 DG_END_C = 0.3       # コネクタの先と口の奥のすき間 / 飛び出した部分の後ろの端と上の面の差
@@ -197,14 +196,16 @@ def dongle_shape(dy=0.0):
 # ==========================================
 # 形の部品
 # ==========================================
-def port_local(plug_c=DG_PLUG_C, grip_h=None, crush_h=CRUSH_H):
+def port_local(plug_c=DG_PLUG_C, grip_h=None, crush_h=CRUSH_H, through=0.0):
     """USB-A の口 (ドングルの座標: コネクタが +Y、後ろの端が Y=0)。コネクタの穴 + 飛び出した部分の凹み
     + 飛び出した部分を上下からつまむ切り欠き (Z ±grip_h まで抜く)。
-    コネクタの穴の広い面 (Z の向きの面) に、crush_h だけコネクタに食い込むクラッシュリブを 4 本残す"""
+    コネクタの穴の広い面 (Z の向きの面) に、crush_h だけコネクタに食い込むクラッシュリブを 4 本残す。
+    through: コネクタの穴をコネクタの先の奥へさらに伸ばす長さ (試し刷りで底を抜くとき)。
+    ドングルは飛び出した部分の段 (肩) が凹みの段に当たって止まるので、底を抜いても差す深さは同じ"""
     c = DG_C
     body = block(-bc.DG_BODY_W / 2 - c, -DG_END_C - 1, bc.DG_BODY_W / 2 + c, bc.DG_BODY_L + c,
                  -bc.DG_BODY_T / 2 - c, bc.DG_BODY_T / 2 + c)
-    plug = block(-bc.DG_PLUG_W / 2 - plug_c, bc.DG_BODY_L, bc.DG_PLUG_W / 2 + plug_c, bc.DG_LEN + DG_END_C,
+    plug = block(-bc.DG_PLUG_W / 2 - plug_c, bc.DG_BODY_L, bc.DG_PLUG_W / 2 + plug_c, bc.DG_LEN + DG_END_C + through,
                  -bc.DG_PLUG_T / 2 - plug_c, bc.DG_PLUG_T / 2 + plug_c)
     if crush_h > 0:
         from build123d import Cylinder, Align
@@ -314,18 +315,17 @@ def port_fit_test():
     """USB の口の試し刷り (2 回目): 4 つの口 (口が上を向く)。印 (上の面の小さな丸い窪み) の数で見分ける:
       1: すき間 0.075・山なし、2: すき間 0.10・山 0.10、3: すき間 0.10・山 0.15、4: すき間 0.10・山 0.20
     (1 回目 2026-12-04: すき間 0.05 はきつくて入らない、0.10 は少しゆるい)
-    抜くときは、本番と同じ上の切り欠きでつまむ。抜けなければ裏の穴から押し出す"""
+    抜くときは、本番と同じ上の切り欠きでつまむ。コネクタの穴は底まで抜いてある (下から押し出すこともできる)"""
     w = bc.DG_BODY_W + 6
     t = bc.DG_BODY_T + 4
-    d = bc.DG_LEN + 3
+    d = bc.DG_LEN + DG_END_C
     piece = block(0, 0, w * 4, t, 0, d)
     for i, (pc, ch) in enumerate([(0.075, 0.0), (0.10, 0.10), (0.10, 0.15), (0.10, 0.20)]):
         xc = w * i + w / 2
         # ドングルの座標の +Y (コネクタ) をここの -Z (下) へ向ける
-        # つまむ切り欠きは本番と同じ (上の面から DG_GRIP_L、前後の面まで抜く)
-        piece -= Pos(xc, t / 2, d - DG_END_C) * Rot(-90, 0, 0) * port_local(plug_c=pc, grip_h=t, crush_h=ch)
-        # 裏から押し出す穴 (コネクタの先の奥。留まり具合には関わらない)
-        piece -= cyl_z(xc, t / 2, -1, d - DG_END_C - bc.DG_LEN - DG_END_C + 0.5, PUSH_R)
+        # つまむ切り欠きは本番と同じ (上の面から DG_GRIP_L、前後の面まで抜く)。コネクタの穴は底まで抜く (フィラメントの節約)
+        piece -= Pos(xc, t / 2, d - DG_END_C) * Rot(-90, 0, 0) * port_local(plug_c=pc, grip_h=t, crush_h=ch,
+                                                                             through=5.0)
         for k in range(i + 1):
             piece -= Pos(xc - bc.DG_BODY_W / 2 - 1.0, 1.2 + 2.0 * k, d - 0.6) * cyl_z(0, 0, 0, 1, 0.7)
     return piece
