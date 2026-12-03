@@ -130,14 +130,17 @@ def section_gap(thing, case, plane):
     return _as_shape(thing.intersect(plane)).distance_to(_as_shape(case.intersect(plane)))
 
 
-def fit_check(case_parts, things, gaps, extra_pairs=(), paths=(), sections=(), out_png=None, min_gap=FIT_MIN_GAP):
+def fit_check(case_parts, things, gaps, extra_pairs=(), paths=(), sections=(), out_png=None, min_gap=FIT_MIN_GAP,
+              others=None):
     """当たりを調べて表示する。問題があれば 1 を返す。
     case_parts / things: {名前: 形}。ケースの部品と実物モデル。things x case_parts の食い込みを全部見る。
     gaps: [(名前, すき間 mm, 下限 or None)]。下限 None は min_gap。
     extra_pairs: [(名前 a, 名前 b)]。ほかに食い込みを見る組 (物どうし・部品どうし)。
     paths: [(名前, 形, ケースの部品の名前)]。入れる途中の物の形 (入れる道すじで当たらないか)。
-    sections: [(題, Plane, 3D→2D の関数, (x0, x1, y0, y1) or None)]。out_png に断面図を描く。"""
-    allp = {**case_parts, **things}
+    sections: [(題, Plane, 3D→2D の関数, (x0, x1, y0, y1) or None)]。out_png に断面図を描く。
+    others: {名前: 形}。extra_pairs で使う・断面図に描くほかの形 (わざと当てる所のあるケースなど)。"""
+    others = others or {}
+    allp = {**case_parts, **others, **things}
     bad = 0
     print("■ 食い込み (体積 mm3。0 でないと入らない)")
     pairs = [(a, b) for a in things for b in case_parts] + list(extra_pairs)
@@ -160,7 +163,7 @@ def fit_check(case_parts, things, gaps, extra_pairs=(), paths=(), sections=(), o
         bad += not ok
         print(f"  {'OK ' if ok else 'NG '} {label}: {g:.2f}")
     if out_png and sections:
-        _draw_sections(case_parts, things, sections, out_png)
+        _draw_sections({**case_parts, **others}, things, sections, out_png)
         print(f"断面図: {out_png}")
     print("当たりなし" if not bad else f"{bad} 件の問題あり")
     return 1 if bad else 0

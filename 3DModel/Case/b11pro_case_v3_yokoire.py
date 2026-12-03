@@ -63,7 +63,12 @@ RIB_GAP = 1.5        # キーボードの右の辺から山の手前までのす
 RIB_Y = [(30.0, 78.0), (122.0, 170.0)]   # 山を置く Y の範囲 (切り欠きを避けて 2 本)
 
 # USB-A の口 (ドングル)
-DG_PLUG_C = 0.05     # コネクタと口のすき間 (片側)。きつめにして摩擦で留める。試し刷りで決める
+DG_PLUG_C = 0.10     # コネクタと口のすき間 (片側)。2026-12-04 の試し刷り: 0.05 はきつくて入らない、0.10 は少しゆるい
+# クラッシュリブ: コネクタの穴の広い面 (12mm の面) に立てる細い山。差すと少しつぶれてコネクタを押さえる (留める仕組み)
+CRUSH_H = 0.15       # 山がコネクタに食い込む量 (★試し刷りで決める。0.10 / 0.15 / 0.20 を比べる)
+CRUSH_R = 0.5        # 山の丸みの半径
+CRUSH_X = 3.5        # 山の位置 (コネクタの幅の真ん中から ±)
+CRUSH_IN = 1.5       # 山はコネクタの穴の入口から CRUSH_IN 奥から始める (差し始めを楽に)
 DG_C = 0.25          # 飛び出した部分と凹みのすき間 (片側)
 DG_END_C = 0.3       # コネクタの先と口の奥のすき間 / 飛び出した部分の後ろの端と上の面の差
 DG_X = 9.5           # ドングルの幅の真ん中の X (左上)
@@ -191,14 +196,24 @@ def dongle_shape(dy=0.0):
 # ==========================================
 # 形の部品
 # ==========================================
-def port_local(plug_c=DG_PLUG_C, grip_h=None):
-    """USB-A の口 (ドングルの座標: コネクタが +Y、後ろの端が Y=0)。コネクタの穴 (きつめ) + 飛び出した部分の凹み
-    + 飛び出した部分を上下からつまむ切り欠き (Z ±grip_h まで抜く)"""
+def port_local(plug_c=DG_PLUG_C, grip_h=None, crush_h=CRUSH_H):
+    """USB-A の口 (ドングルの座標: コネクタが +Y、後ろの端が Y=0)。コネクタの穴 + 飛び出した部分の凹み
+    + 飛び出した部分を上下からつまむ切り欠き (Z ±grip_h まで抜く)。
+    コネクタの穴の広い面 (Z の向きの面) に、crush_h だけコネクタに食い込むクラッシュリブを 4 本残す"""
     c = DG_C
     body = block(-bc.DG_BODY_W / 2 - c, -DG_END_C - 1, bc.DG_BODY_W / 2 + c, bc.DG_BODY_L + c,
                  -bc.DG_BODY_T / 2 - c, bc.DG_BODY_T / 2 + c)
     plug = block(-bc.DG_PLUG_W / 2 - plug_c, bc.DG_BODY_L, bc.DG_PLUG_W / 2 + plug_c, bc.DG_LEN + DG_END_C,
                  -bc.DG_PLUG_T / 2 - plug_c, bc.DG_PLUG_T / 2 + plug_c)
+    if crush_h > 0:
+        from build123d import Cylinder, Align
+        y0, y1 = bc.DG_BODY_L + CRUSH_IN, bc.DG_LEN + DG_END_C
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                zc = sz * (bc.DG_PLUG_T / 2 - crush_h + CRUSH_R)
+                cyl = Pos(sx * CRUSH_X, (y0 + y1) / 2, zc) * Rot(90, 0, 0) * Cylinder(
+                    CRUSH_R, y1 - y0, align=(Align.CENTER, Align.CENTER, Align.CENTER))
+                plug -= cyl
     port = body + plug
     if grip_h:
         port += block(-bc.DG_BODY_W / 2 + 1.5, -DG_END_C - 1, bc.DG_BODY_W / 2 - 1.5, DG_GRIP_L - DG_END_C,
@@ -230,6 +245,7 @@ def rib():
 
 
 def case_body(with_rib=True):
+    """ケース。with_rib=False は、わざと当てる所 (抜け止めの山・USB の口のクラッシュリブ) なし (当たりの確認用)"""
     body = _prism(_body2d(), 0, H)
     body -= _prism(_cavity2d(), FLOOR, Z_CEIL)
     # 入口を広げる (段): 入口の曲線から LEAD_L 内側まで
@@ -243,7 +259,7 @@ def case_body(with_rib=True):
     mouth_x = max(x for x, y in _body2d().exterior.coords if abs(y - GRIP_Y) < 3)
     grip = cyl_z(mouth_x, GRIP_Y, -1, H + 1, GRIP_R)
     body -= grip
-    body -= _dongle_place() * port_local(grip_h=H)
+    body -= _dongle_place() * port_local(grip_h=H, crush_h=CRUSH_H if with_rib else 0.0)
     if with_rib:
         body += rib() - grip
     return body
@@ -294,26 +310,26 @@ def check_halves(body):
 
 
 def port_fit_test():
-    """USB の口の試し刷り: コネクタの穴のすき間を 0 / 0.05 / 0.1 / 0.15 にした 4 つの口 (口が上を向く)。
-    すき間 0 の口の横に印 1 つ、0.05 に 2 つ … (上の面の小さな丸い窪み)"""
+    """USB の口の試し刷り (2 回目): 4 つの口 (口が上を向く)。印 (上の面の小さな丸い窪み) の数で見分ける:
+      1: すき間 0.075・山なし、2: すき間 0.10・山 0.10、3: すき間 0.10・山 0.15、4: すき間 0.10・山 0.20
+    (1 回目 2026-12-04: すき間 0.05 はきつくて入らない、0.10 は少しゆるい)"""
     w = bc.DG_BODY_W + 6
     t = bc.DG_BODY_T + 4
     d = bc.DG_LEN + 3
     piece = block(0, 0, w * 4, t, 0, d)
-    for i, pc in enumerate([0.0, 0.05, 0.10, 0.15]):
+    for i, (pc, ch) in enumerate([(0.075, 0.0), (0.10, 0.10), (0.10, 0.15), (0.10, 0.20)]):
         xc = w * i + w / 2
         # ドングルの座標の +Y (コネクタ) をここの -Z (下) へ向ける
-        piece -= Pos(xc, t / 2, d - DG_END_C) * Rot(-90, 0, 0) * port_local(plug_c=pc)
+        piece -= Pos(xc, t / 2, d - DG_END_C) * Rot(-90, 0, 0) * port_local(plug_c=pc, crush_h=ch)
         for k in range(i + 1):
             piece -= Pos(xc - bc.DG_BODY_W / 2 - 1.0, 1.2 + 2.0 * k, d - 0.6) * cyl_z(0, 0, 0, 1, 0.7)
     return piece
 
 
 def mouth_fit_test():
-    """入口の試し刷り: 入口から 40mm だけ (Y 30〜78 の山を含む) を切り出した形。山の強さと差し込みやすさを見る"""
-    body = case_body()
-    xs = [x for x, y in _body2d().exterior.coords if 30 <= y <= 78]
-    return body & block(min(xs) - 40, 25, KB_X + 50, 83, -1, H + 1)
+    """入口の試し刷り: ケースの下の端から Y = 83 まで (下の山 Y 30〜78 を含む) を切り出した形。
+    下の壁が土台になり、キーボードの下の辺がそこに当たって止まる。輪郭 (左・下)・入口・山の強さを見る"""
+    return case_body() & block(-50, Y0 - 1, KB_X + 50, 83, -1, H + 1)
 
 
 def fit(out_png):
@@ -328,13 +344,14 @@ def fit(out_png):
         ("キーボードの上 → 天井", Z_CEIL - kb.bounding_box().max.Z, None),
         ("キーボードの右の辺 → 山", RIB_GAP, None),
         ("山がキーボードを押す量 (わざと。0.2〜0.5)", RIB_H - C_Z, 0.2),
-        ("ドングルの飛び出した部分のまわり", dbody.distance_to(body), None),
-        ("ドングルのコネクタのまわり (わざときつめ)", plug.distance_to(body), 0.0),
+        ("ドングルの飛び出した部分のまわり", dbody.distance_to(body_nr), None),
+        ("ドングルのコネクタのまわり (クラッシュリブなし)", plug.distance_to(body_nr), 0.05),
+        ("クラッシュリブがコネクタを押す量 (わざと)", CRUSH_H, 0.05),
         ("ドングル ↔ キーボードの凹み (壁の厚さ)", dg.distance_to(_prism(_cavity2d(), FLOOR, Z_CEIL)), 1.2),
         ("くさび形のすき間の最大 (参考。{2}の辺、X={1:.0f})".format(*wedge_max()), wedge_max()[0], 0.0),
     ]
-    paths = [(f"キーボード (+X {t:.0f}mm 戻し)", keyboard_shape(t), "ケース (山なし)") for t in (3, 20, 60, 110, 160)]
-    paths += [(f"ドングル (+Y {t:.0f}mm 戻し)", dongle_shape(t), "ケース (山なし)") for t in (3, 10, 25)]
+    paths = [(f"キーボード (+X {t:.0f}mm 戻し)", keyboard_shape(t), "ケース (わざと当てる所なし)") for t in (3, 20, 60, 110, 160)]
+    paths += [(f"ドングル (+Y {t:.0f}mm 戻し)", dongle_shape(t), "ケース (わざと当てる所なし)") for t in (3, 10, 25)]
     sections = [
         (f"上から Z={zc_kb:.1f} (キーボードの真ん中)", Plane.XY.offset(zc_kb), lambda p: (p.X, p.Y), None),
         (f"上から Z={DG_Z:.1f} (ドングルの真ん中)", Plane.XY.offset(DG_Z), lambda p: (p.X, p.Y),
@@ -342,8 +359,10 @@ def fit(out_png):
         ("横 Y=55 (入口と山を通る)", Plane.XZ.offset(-55), lambda p: (p.X, p.Z), (100, 150, -1, H + 1)),
         (f"縦 X={DG_X:.1f} (ドングルを通る)", Plane.YZ.offset(DG_X), lambda p: (p.Y, p.Z), (165, Y1 + 3, -1, H + 1)),
     ]
-    r = bc.fit_check({"ケース": body, "ケース (山なし)": body_nr}, {"キーボード": kb, "ドングル": dg}, gaps,
-                     extra_pairs=[("キーボード", "ドングル")], paths=paths, sections=sections, out_png=out_png)
+    # 食い込みは、わざと当てる所なしのケースで見る。奥まで入れたキーボードは山を越えているので、山ありでも見る
+    r = bc.fit_check({"ケース (わざと当てる所なし)": body_nr}, {"キーボード": kb, "ドングル": dg}, gaps,
+                     extra_pairs=[("キーボード", "ドングル"), ("キーボード", "ケース")], paths=paths,
+                     sections=sections, out_png=out_png, others={"ケース": body})
     bad = check_halves(body)
     if out_png:
         _draw_halves(body, out_png.replace(".png", "_half.png"))
@@ -381,7 +400,7 @@ def main():
         parts = {
             "B11_V3_Yokoire_Case.stl": stand,
             "B11_V3_Yokoire_Port_FitTest.stl": port_fit_test(),
-            "B11_V3_Yokoire_Mouth_FitTest.stl": Pos(0, 0, -25) * Rot(90, 0, 0) * mouth_fit_test(),
+            "B11_V3_Yokoire_Mouth_FitTest.stl": Pos(0, 0, -Y0) * Rot(90, 0, 0) * mouth_fit_test(),   # 下の壁を下に
         }
         # ハーフ版: A は下の辺を下に、B は分け目を下にして立てる
         a, b = halves(body)
