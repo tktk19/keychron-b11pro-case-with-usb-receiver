@@ -82,9 +82,9 @@ KB_OUTLINE = _fit_outline(_OUTLINE_RAW)
 DG_LEN = 18.5        # 全長 (実測)
 DG_BODY_L = 6.46     # USB-A のコネクタから飛び出した部分の長さ (実測)
 DG_BODY_T = 6.0      # 飛び出した部分の高さ (実測)
-DG_BODY_W = 14.0     # 飛び出した部分の幅 (★未計測。仮の値)
-DG_PLUG_W = 12.0     # USB-A のコネクタの幅 (規格値。実測で確かめたい)
-DG_PLUG_T = 4.5      # USB-A のコネクタの厚さ (規格値)
+DG_BODY_W = 14.15    # 飛び出した部分の幅 (実測)
+DG_PLUG_W = 12.0     # USB-A のコネクタの幅 (実測)
+DG_PLUG_T = 4.5      # USB-A のコネクタの厚さ (実測)。飛び出した部分の厚さの真ん中に付いている (実測)
 DG_PLUG_L = DG_LEN - DG_BODY_L
 DG_C = 0.25          # ドングルの凹みのすき間 (片側)
 DG_CX, DG_CY = 9.5, 166.0   # ドングルの凹みの中心 (左上のすき間。コネクタを +Y に向けて寝かせる)
@@ -149,7 +149,7 @@ def keyboard_shape():
 
 
 def dongle_shape():
-    """実物モデル: ドングル (凹みの底に置いた位置)。コネクタは飛び出した部分の厚さの真ん中に付いているとする"""
+    """実物モデル: ドングル (凹みの底に置いた位置)。コネクタは飛び出した部分の厚さの真ん中 (実測)"""
     yb0 = DG_CY - DG_LEN / 2
     z0 = H_BASE - DG_BODY_T - DG_C
     body = block(DG_CX - DG_BODY_W / 2, yb0, DG_CX + DG_BODY_W / 2, yb0 + DG_BODY_L, z0, z0 + DG_BODY_T)
@@ -164,7 +164,7 @@ def dongle_pocket(z_top):
     yb0 = DG_CY - DG_LEN / 2
     body = block(DG_CX - DG_BODY_W / 2 - c, yb0 - c, DG_CX + DG_BODY_W / 2 + c, yb0 + DG_BODY_L + c,
                  z_top - DG_BODY_T - c, z_top + 1)
-    # コネクタは飛び出した部分の厚さの真ん中に付いているとして、下へ (DG_BODY_T - DG_PLUG_T) / 2 浮かせる
+    # コネクタは飛び出した部分の厚さの真ん中に付いている (実測) ので、下へ (DG_BODY_T - DG_PLUG_T) / 2 浮かせる
     zp0 = z_top - DG_BODY_T - c + (DG_BODY_T - DG_PLUG_T) / 2
     plug = block(DG_CX - DG_PLUG_W / 2 - c, yb0 + DG_BODY_L - 0.1, DG_CX + DG_PLUG_W / 2 + c, yb0 + DG_LEN + c,
                  zp0, z_top + 1)
