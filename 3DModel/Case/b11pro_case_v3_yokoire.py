@@ -61,6 +61,7 @@ RIB_H = 1.3          # 天井から出る高さ。C_Z (1.0) を越えた分 (0.3
 RIB_W = 2.4          # 山の根元の幅 (先は細くする)
 RIB_GAP = 1.5        # キーボードの右の辺から山の手前までのすき間 (山の先は入口の広げの段より奥)
 RIB_Y = [(30.0, 78.0), (122.0, 170.0)]   # 山を置く Y の範囲 (切り欠きを避けて 2 本)
+MOUTH_TEST_Y1 = 45.0  # 入口の試し刷りの上の端 (下の端から約 48mm。山が 15mm 入る)
 
 # USB-A の口 (ドングル)
 DG_PLUG_C = 0.10     # コネクタと口のすき間 (片側)。2026-12-04 の試し刷り: 0.05 はきつくて入らない、0.10 は少しゆるい
@@ -254,6 +255,9 @@ def case_body(with_rib=True):
     from shapely.geometry import box
     mouth_band = _body2d().difference(_body2d().buffer(-LEAD_L)).intersection(_cavity2d(C_XY + LEAD))
     mouth_band = mouth_band.intersection(box(-10, 0.5, KB_X + 50, KB_Y - 0.5))
+    # 入口の側 (キーボードの右の辺より右) だけ。左の奥の壁の縁まで広げないように
+    right_of_kb = _sweep(_k(), +1).difference(_sweep(_k(), -1))
+    mouth_band = mouth_band.intersection(right_of_kb.buffer(C_XY + LEAD + 0.5, quad_segs=8))
     for g in getattr(mouth_band, "geoms", [mouth_band]):
         if g.area > 0.5:
             body -= _prism(g, FLOOR - LEAD, Z_CEIL + LEAD)
@@ -332,9 +336,10 @@ def port_fit_test():
 
 
 def mouth_fit_test():
-    """入口の試し刷り: ケースの下の端から Y = 83 まで (下の山 Y 30〜78 を含む) を切り出した形。
-    下の壁が土台になり、キーボードの下の辺がそこに当たって止まる。輪郭 (左・下)・入口・山の強さを見る"""
-    return case_body() & block(-50, Y0 - 1, KB_X + 50, 83, -1, H + 1)
+    """入口の試し刷り: ケースの下の端から Y = MOUTH_TEST_Y1 までを切り出した形 (高さ約 48mm)。
+    下の壁が土台になり、キーボードの下の辺がそこに当たって止まる。輪郭 (左下・下の辺)・入口の曲線・山の強さを見る。
+    山は下の 1 本 (Y 30〜78) の始めの 15mm だけ入る。本番は 48mm が 2 本なので、押す力は長さの割合で読む"""
+    return case_body() & block(-50, Y0 - 1, KB_X + 50, MOUTH_TEST_Y1, -1, H + 1)
 
 
 def fit(out_png):
