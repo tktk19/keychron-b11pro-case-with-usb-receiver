@@ -1,0 +1,6 @@
+# 実物の写真・参考画像 (リポジトリには入れない)
+ActualPhotos/
+
+__pycache__/
+*.pyc
+.venv/
