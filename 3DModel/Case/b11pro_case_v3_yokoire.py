@@ -1,0 +1,323 @@
+# /// script
+# requires-python = ">=3.10,<3.14"
+# dependencies = ["build123d", "ocp_vscode", "shapely"]
+# ///
+"""
+Keychron B11 Pro の折りたたみケース V3「横入れ」型 (build123d)。ふたのない袋 (スリーブ) に、右の長い曲線の辺から
+キーボードを -X の向きに差し込む。USB-A の 2.4GHz レシーバー (ドングル) は、ケースの上の面の USB の口に差して留める。
+
+実物の寸法・実物モデル・当たりの確認は b11_common.py (座標の決め方もそこ)。
+
+■ 形
+  - 折りたたんだキーボードは、左右の長い辺が同じ向きに反った帯の形。差し込む向き (-X) に沿う上と下の辺はほぼまっすぐ
+    なので、凹み (キーボードが入口から奥まで通る道すじ全部。shapely で計算) はキーボードの形にほぼ沿う:
+      奥 (左) の壁は左の曲線に、上と下の壁は上と下の辺に沿う。入口の近くの上と下に、数 mm のくさび形のすき間だけ残る。
+  - 入口はキーボードの右の曲線から MOUTH_EXTRA 先で、曲線に沿って切る。入口の真ん中に、上下の面とも半円のつまむ切り欠き。
+  - 入口の手前の天井に、キーボードの右の辺に沿った低い山 (RIB) があり、キーボードは押し込んで山を越える (抜け止め)。
+  - 左上 (キーボードの左の曲線の外) は詰まっているので、そこに USB-A の口を掘る。ドングルは上の面から -Y の向きに差す。
+  - Z 0 がケースの下の面。キーボードは下の板の上 (Z = FLOOR) に置く。
+
+■ 刷り方
+  - 下の辺 (Y が小さい側) を下にして立てて刷る (STL はその向き。USB の口が上を向く)。高さ約 203mm。サポートなし。ブリム推奨。
+    寝かせて刷ると天井 (幅 120mm 以上) がブリッジになるので不可。
+  - PLA / PETG、0.2mm 積層・壁 3 本以上・インフィル 15%。
+
+実行:
+  uv run b11pro_case_v3_yokoire.py              ケースと実物モデルを OCP CAD Viewer に表示
+  uv run b11pro_case_v3_yokoire.py --export     STL を出す (ケース・USB の口の試し刷り・入口の試し刷り)
+  uv run --with matplotlib b11pro_case_v3_yokoire.py --fit --no-show
+                                                実物モデルを置いて当たりを調べる。FitCheck/v3_yokoire.png に断面図
+"""
+import argparse
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+from build123d import Plane, Polygon, Pos, Rot, export_stl, extrude
+
+import b11_common as bc
+from b11_common import KB_X, KB_Y, KB_T, block, cyl_z
+
+# ==========================================
+# ケースの寸法
+# ==========================================
+C_XY = 0.8           # キーボードの輪郭と凹みの壁のすき間 (片側)
+C_Z = 1.0            # キーボードの厚さの上のすき間
+WALL = 2.4           # 奥 (左) と上下の壁の厚さ
+FLOOR = 2.0          # 下の板の厚さ
+CEIL = 2.0           # 上の板の厚さ
+R_OUT = 6.0          # 外形の角の丸み (上から見て)
+MOUTH_EXTRA = 8.5    # 入口をキーボードの右の辺よりどれだけ先にするか
+LEAD = 0.8           # 入口を広げる量 (差し込みやすく)
+LEAD_L = 3.0         # 入口を広げる長さ
+GRIP_R = 17.0        # 入口のつまむ切り欠きの半径 (キーボードが約 8mm 見える)
+GRIP_Y = 100.0       # 切り欠きの中心の Y (入口の曲線の上)
+# 抜け止めの山 (天井の内側から下へ出る。キーボードの右の辺に沿う)
+RIB_H = 1.3          # 天井から出る高さ。C_Z (1.0) を越えた分 (0.3) だけキーボードを押して越える
+RIB_W = 2.4          # 山の根元の幅 (先は細くする)
+RIB_GAP = 1.5        # キーボードの右の辺から山の手前までのすき間 (山の先は入口の広げの段より奥)
+RIB_Y = [(30.0, 78.0), (122.0, 170.0)]   # 山を置く Y の範囲 (切り欠きを避けて 2 本)
+
+# USB-A の口 (ドングル)
+DG_PLUG_C = 0.05     # コネクタと口のすき間 (片側)。きつめにして摩擦で留める。試し刷りで決める
+DG_C = 0.25          # 飛び出した部分と凹みのすき間 (片側)
+DG_END_C = 0.3       # コネクタの先と口の奥のすき間 / 飛び出した部分の後ろの端と上の面の差
+DG_X = 9.5           # ドングルの幅の真ん中の X (左上)
+DG_GRIP_L = 4.5      # 飛び出した部分の上下をつまむ切り欠きの長さ (上の面から)
+
+CAV_H = KB_T + C_Z
+H = FLOOR + CAV_H + CEIL                    # ケースの厚さ
+Z_CEIL = FLOOR + CAV_H                      # 天井の内の面
+X0 = -C_XY - WALL                           # 奥の外の面 (左)
+Y0, Y1 = -C_XY - WALL, KB_Y + C_XY + WALL   # 下と上の外の面
+DG_Z = H / 2                                # ドングルの厚さの真ん中
+
+
+# ==========================================
+# 上から見た形 (shapely で計算)
+# ==========================================
+def _k():
+    from shapely.geometry import Polygon as SPoly
+    return SPoly(bc.KB_OUTLINE)
+
+
+def _sweep(poly, dx, L=400.0):
+    """poly を X の向きに dx * L 引きずった形"""
+    from shapely.affinity import translate
+    from shapely.geometry import Polygon as SPoly
+    from shapely.ops import unary_union
+    pieces = [poly, translate(poly, dx * L, 0)]
+    cs = list(poly.exterior.coords)
+    for a, b in zip(cs, cs[1:]):
+        q = SPoly([a, b, (b[0] + dx * L, b[1]), (a[0] + dx * L, a[1])])
+        if q.area > 1e-6:
+            pieces.append(q.buffer(0))
+    return unary_union(pieces)
+
+
+@lru_cache(None)
+def _cavity2d(grow=C_XY):
+    """凹み: キーボードを +X の側から差し込む道すじ全部を grow だけ広げた形"""
+    return _sweep(_k(), +1).buffer(grow, quad_segs=8)
+
+
+MOUTH_WIN = 6.0      # 入口の線: 前後 MOUTH_WIN の範囲でキーボードの右の辺がいちばん右の所 + MOUTH_EXTRA
+
+
+def _right_edge(y):
+    """キーボードの Y=y の行の右の端 (行がなければ None)"""
+    from shapely.geometry import LineString
+    g = _k().intersection(LineString([(-50, y), (KB_X + 50, y)]))
+    return None if g.is_empty else g.bounds[2]
+
+
+def mouth_x(y):
+    """入口の線の X。上と下の壁の行 (キーボードの外) は、いちばん近い行の値を使う"""
+    yc = min(max(y, 0.3), KB_Y - 0.3)
+    xs = [_right_edge(yc + d) for d in [i * 0.5 - MOUTH_WIN for i in range(int(MOUTH_WIN * 4) + 1)]]
+    return max(x for x in xs if x is not None) + MOUTH_EXTRA
+
+
+@lru_cache(None)
+def _body2d():
+    """ケースの外形 (上から): 左は X0 のまっすぐ、右は入口の線 (キーボードの右の曲線に沿う)。角を R_OUT で丸める"""
+    from shapely.geometry import Polygon as SPoly
+    n = int((Y1 - Y0) / 0.5)
+    ys = [Y0 + (Y1 - Y0) * i / n for i in range(n + 1)]
+    pts = [(X0, Y0)] + [(mouth_x(y), y) for y in ys] + [(X0, Y1)]
+    b = SPoly(pts).buffer(0)
+    return b.buffer(-R_OUT, quad_segs=8).buffer(R_OUT, quad_segs=8)
+
+
+def _to_face(sp):
+    from shapely.geometry.polygon import orient
+    sp = orient(sp.simplify(0.02), 1.0)   # 反時計回り (時計回りだと押し出しが下を向く)
+    return Polygon(*list(sp.exterior.coords)[:-1], align=None)
+
+
+def _prism(sp, z0, z1):
+    return Pos(0, 0, z0) * extrude(_to_face(sp), amount=z1 - z0)
+
+
+def wedge_max():
+    """くさび形のすき間の最大の厚さ (mm, X, "上"/"下")。差し込む向きに沿う上と下の辺で、凹みがキーボード + C_XY より広い所"""
+    # キーボードの縦の列ごとに、凹みの上下の端とキーボードの上下の端の差 (- C_XY) を測る
+    from shapely.geometry import LineString
+    cav, k, worst = _cavity2d(), _k(), (0.0, 0.0, "")
+    for i in range(1, 143):
+        x = float(i)
+        line = LineString([(x, -50), (x, KB_Y + 50)])
+        kc, cc = k.intersection(line), cav.intersection(line)
+        # キーボードの列が上の辺から下の辺まで通っている所だけ (右の曲線の近くの列は入口の先を測ってしまう)
+        if kc.is_empty or cc.is_empty or kc.bounds[3] - kc.bounds[1] < KB_Y - 12:
+            continue
+        for g, side in ((kc.bounds[1] - cc.bounds[1] - C_XY, "下"), (cc.bounds[3] - kc.bounds[3] - C_XY, "上")):
+            if g > worst[0]:
+                worst = (g, x, side)
+    return worst
+
+
+# ==========================================
+# 実物モデル
+# ==========================================
+def keyboard_shape(dx=0.0):
+    """実物モデル: キーボード (奥まで入れた位置から +X へ dx 戻した位置)"""
+    return Pos(dx, 0, 0) * bc.keyboard_shape(FLOOR)
+
+
+def _dongle_place(dy=0.0):
+    """ドングルの座標 → ケースの座標 (コネクタが -Y、飛び出した部分の後ろの端が上の面 - DG_END_C)。
+    dy: 差し込む途中で +Y へ dy 戻した位置"""
+    return Pos(DG_X, Y1 - DG_END_C + dy, DG_Z) * Rot(0, 0, 180)
+
+
+def dongle_shape(dy=0.0):
+    return _dongle_place(dy) * bc.dongle_local()
+
+
+# ==========================================
+# 形の部品
+# ==========================================
+def port_local(plug_c=DG_PLUG_C, grip_h=None):
+    """USB-A の口 (ドングルの座標: コネクタが +Y、後ろの端が Y=0)。コネクタの穴 (きつめ) + 飛び出した部分の凹み
+    + 飛び出した部分を上下からつまむ切り欠き (Z ±grip_h まで抜く)"""
+    c = DG_C
+    body = block(-bc.DG_BODY_W / 2 - c, -DG_END_C - 1, bc.DG_BODY_W / 2 + c, bc.DG_BODY_L + c,
+                 -bc.DG_BODY_T / 2 - c, bc.DG_BODY_T / 2 + c)
+    plug = block(-bc.DG_PLUG_W / 2 - plug_c, bc.DG_BODY_L, bc.DG_PLUG_W / 2 + plug_c, bc.DG_LEN + DG_END_C,
+                 -bc.DG_PLUG_T / 2 - plug_c, bc.DG_PLUG_T / 2 + plug_c)
+    port = body + plug
+    if grip_h:
+        port += block(-bc.DG_BODY_W / 2 + 1.5, -DG_END_C - 1, bc.DG_BODY_W / 2 - 1.5, DG_GRIP_L - DG_END_C,
+                      -grip_h, grip_h)
+    return port
+
+
+def rib():
+    """抜け止めの山: 天井の内の面から RIB_H 下へ出る帯 (キーボードの右の辺に沿う)。先を細くした台形の断面"""
+    from shapely.geometry import box
+    k = _k()
+    d0 = C_XY + RIB_GAP
+    band = k.buffer(d0 + RIB_W, quad_segs=8).difference(k.buffer(d0, quad_segs=8))
+    band = band.intersection(_sweep(k, +1).difference(k))   # キーボードの右 (入口の側) だけ
+    shape = None
+    for y0, y1 in RIB_Y:
+        piece = band.intersection(box(-10, y0, KB_X + 30, y1))
+        for g in getattr(piece, "geoms", [piece]):
+            if g.area < 1:
+                continue
+            # 根元 (天井) は RIB_W、先は 0.6 幅の台形: 2 段に分けて近似する
+            s = _prism(g, Z_CEIL - RIB_H / 2, Z_CEIL + 0.01)
+            g2 = g.buffer(-(RIB_W - 0.6) / 2 / 2, quad_segs=4)
+            if not g2.is_empty:
+                for g3 in getattr(g2, "geoms", [g2]):
+                    s += _prism(g3, Z_CEIL - RIB_H, Z_CEIL - RIB_H / 2 + 0.01)
+            shape = s if shape is None else shape + s
+    return shape
+
+
+def case_body(with_rib=True):
+    body = _prism(_body2d(), 0, H)
+    body -= _prism(_cavity2d(), FLOOR, Z_CEIL)
+    # 入口を広げる (段): 入口の曲線から LEAD_L 内側まで
+    from shapely.geometry import box
+    mouth_band = _body2d().difference(_body2d().buffer(-LEAD_L)).intersection(_cavity2d(C_XY + LEAD))
+    mouth_band = mouth_band.intersection(box(-10, 0.5, KB_X + 50, KB_Y - 0.5))
+    for g in getattr(mouth_band, "geoms", [mouth_band]):
+        if g.area > 0.5:
+            body -= _prism(g, FLOOR - LEAD, Z_CEIL + LEAD)
+    # つまむ切り欠き (入口の曲線の上、上下の面)
+    mouth_x = max(x for x, y in _body2d().exterior.coords if abs(y - GRIP_Y) < 3)
+    grip = cyl_z(mouth_x, GRIP_Y, -1, H + 1, GRIP_R)
+    body -= grip
+    body -= _dongle_place() * port_local(grip_h=H)
+    if with_rib:
+        body += rib() - grip
+    return body
+
+
+def port_fit_test():
+    """USB の口の試し刷り: コネクタの穴のすき間を 0 / 0.05 / 0.1 / 0.15 にした 4 つの口 (口が上を向く)。
+    すき間 0 の口の横に印 1 つ、0.05 に 2 つ … (上の面の小さな丸い窪み)"""
+    w = bc.DG_BODY_W + 6
+    t = bc.DG_BODY_T + 4
+    d = bc.DG_LEN + 3
+    piece = block(0, 0, w * 4, t, 0, d)
+    for i, pc in enumerate([0.0, 0.05, 0.10, 0.15]):
+        xc = w * i + w / 2
+        # ドングルの座標の +Y (コネクタ) をここの -Z (下) へ向ける
+        piece -= Pos(xc, t / 2, d - DG_END_C) * Rot(-90, 0, 0) * port_local(plug_c=pc)
+        for k in range(i + 1):
+            piece -= Pos(xc - bc.DG_BODY_W / 2 - 1.0, 1.2 + 2.0 * k, d - 0.6) * cyl_z(0, 0, 0, 1, 0.7)
+    return piece
+
+
+def mouth_fit_test():
+    """入口の試し刷り: 入口から 40mm だけ (Y 30〜78 の山を含む) を切り出した形。山の強さと差し込みやすさを見る"""
+    body = case_body()
+    xs = [x for x, y in _body2d().exterior.coords if 30 <= y <= 78]
+    return body & block(min(xs) - 40, 25, KB_X + 50, 83, -1, H + 1)
+
+
+def fit(out_png):
+    body = case_body()
+    body_nr = case_body(with_rib=False)
+    kb, dg = keyboard_shape(), dongle_shape()
+    zc_kb = FLOOR + KB_T / 2
+    plug = _dongle_place() * bc.dongle_plug_local()
+    dbody = _dongle_place() * bc.dongle_body_local()
+    gaps = [
+        (f"キーボードの左・上・下 (Z={zc_kb:.1f} の断面)", bc.section_gap(kb, body, Plane.XY.offset(zc_kb)), None),
+        ("キーボードの上 → 天井", Z_CEIL - kb.bounding_box().max.Z, None),
+        ("キーボードの右の辺 → 山", RIB_GAP, None),
+        ("山がキーボードを押す量 (わざと。0.2〜0.5)", RIB_H - C_Z, 0.2),
+        ("ドングルの飛び出した部分のまわり", dbody.distance_to(body), None),
+        ("ドングルのコネクタのまわり (わざときつめ)", plug.distance_to(body), 0.0),
+        ("ドングル ↔ キーボードの凹み (壁の厚さ)", dg.distance_to(_prism(_cavity2d(), FLOOR, Z_CEIL)), 1.2),
+        ("くさび形のすき間の最大 (参考。{2}の辺、X={1:.0f})".format(*wedge_max()), wedge_max()[0], 0.0),
+    ]
+    paths = [(f"キーボード (+X {t:.0f}mm 戻し)", keyboard_shape(t), "ケース (山なし)") for t in (3, 20, 60, 110, 160)]
+    paths += [(f"ドングル (+Y {t:.0f}mm 戻し)", dongle_shape(t), "ケース (山なし)") for t in (3, 10, 25)]
+    sections = [
+        (f"上から Z={zc_kb:.1f} (キーボードの真ん中)", Plane.XY.offset(zc_kb), lambda p: (p.X, p.Y), None),
+        (f"上から Z={DG_Z:.1f} (ドングルの真ん中)", Plane.XY.offset(DG_Z), lambda p: (p.X, p.Y),
+         (X0 - 3, 45, 150, Y1 + 3)),
+        ("横 Y=55 (入口と山を通る)", Plane.XZ.offset(-55), lambda p: (p.X, p.Z), (100, 150, -1, H + 1)),
+        (f"縦 X={DG_X:.1f} (ドングルを通る)", Plane.YZ.offset(DG_X), lambda p: (p.Y, p.Z), (165, Y1 + 3, -1, H + 1)),
+    ]
+    return bc.fit_check({"ケース": body, "ケース (山なし)": body_nr}, {"キーボード": kb, "ドングル": dg}, gaps,
+                        extra_pairs=[("キーボード", "ドングル")], paths=paths, sections=sections, out_png=out_png)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Keychron B11 Pro の折りたたみケース V3 横入れ")
+    ap.add_argument("--export", action="store_true", help="STL を出す")
+    ap.add_argument("--no-show", action="store_true", help="ビューアに表示しない")
+    ap.add_argument("--fit", action="store_true", help="実物モデルを置いて当たりを調べる (FitCheck/v3_yokoire.png も描く)")
+    args = ap.parse_args()
+    here = Path(__file__).resolve().parent
+    if args.fit:
+        (here / "FitCheck").mkdir(exist_ok=True)
+        sys.exit(fit(str(here / "FitCheck" / "v3_yokoire.png")))
+    body = case_body()
+    bb = body.bounding_box()
+    print(f"外形: {bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.1f} mm")
+    if args.export:
+        stand = Pos(0, 0, -Y0) * Rot(90, 0, 0) * body   # 下の辺を下にして立てる (+Y → +Z)
+        parts = {
+            "B11_V3_Yokoire_Case.stl": stand,
+            "B11_V3_Yokoire_Port_FitTest.stl": port_fit_test(),
+            "B11_V3_Yokoire_Mouth_FitTest.stl": Pos(0, 0, -25) * Rot(90, 0, 0) * mouth_fit_test(),
+        }
+        for name, shape in parts.items():
+            export_stl(shape, str(here / name))
+            print(f"出力: {here / name}")
+    if not args.no_show:
+        from ocp_vscode import show
+        show(body, keyboard_shape(), dongle_shape(),
+             names=["Case", "B11 Pro (実物モデル)", "ドングル (実物モデル)"],
+             colors=["#4fc3f7", "#404040", "#e53935"], alphas=[0.6, 0.8, 1.0])
+
+
+if __name__ == "__main__":
+    main()
