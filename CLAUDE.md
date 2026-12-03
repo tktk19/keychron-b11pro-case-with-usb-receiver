@@ -27,4 +27,5 @@ Keychron B11 Pro (折りたたみキーボード) を折りたたんだまま、
 - ケースの形を変えたら、STL を出す前に必ず当たりを確かめる (`case-fit-check` の SKILL)。
 - 刷る前に、試し刷り (`*_FitTest.stl`) で合わせを確かめてから本番を刷る流れにする。
 - スクリプトは `uv run` で動く 1 ファイル (先頭の `# /// script` に依存を書く)。
+- プリンタは Bambu Lab A1 mini (180 x 180 x 180mm)。これより大きい物は分けて刷り、貼り合わせる形にする。
 - GitHub: https://github.com/tktk19/keychron-b11pro-case-with-usb-receiver (main)

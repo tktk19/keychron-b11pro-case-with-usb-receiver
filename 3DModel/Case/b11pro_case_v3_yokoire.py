@@ -20,11 +20,15 @@ Keychron B11 Pro の折りたたみケース V3「横入れ」型 (build123d)。
 ■ 刷り方
   - 下の辺 (Y が小さい側) を下にして立てて刷る (STL はその向き。USB の口が上を向く)。高さ約 203mm。サポートなし。ブリム推奨。
     寝かせて刷ると天井 (幅 120mm 以上) がブリッジになるので不可。
+  - ハーフ版 (A1 mini など 180mm 角のプリンタ): Y = HALF_Y で A (下) と B (上) に分けて刷る (どちらも 180mm 以内)。
+    A は下の辺を下に、B は分け目を下にして立てる。上下の板は外側 1mm を A から 8mm 伸ばして重ね合わせる。
+    貼り合わせ: 左の詰まった所のピンの穴 (2 つ) に 1.75mm のフィラメントを 12mm に切って差し、重ね合わせと
+    分け目の面に接着剤 (瞬間接着剤・PLA ならエポキシも可) を付けて押さえる。
   - PLA / PETG、0.2mm 積層・壁 3 本以上・インフィル 15%。
 
 実行:
   uv run b11pro_case_v3_yokoire.py              ケースと実物モデルを OCP CAD Viewer に表示
-  uv run b11pro_case_v3_yokoire.py --export     STL を出す (ケース・USB の口の試し刷り・入口の試し刷り)
+  uv run b11pro_case_v3_yokoire.py --export     STL を出す (ケース・ハーフ版 A/B・USB の口の試し刷り・入口の試し刷り)
   uv run --with matplotlib b11pro_case_v3_yokoire.py --fit --no-show
                                                 実物モデルを置いて当たりを調べる。FitCheck/v3_yokoire.png に断面図
 """
@@ -64,6 +68,15 @@ DG_C = 0.25          # 飛び出した部分と凹みのすき間 (片側)
 DG_END_C = 0.3       # コネクタの先と口の奥のすき間 / 飛び出した部分の後ろの端と上の面の差
 DG_X = 9.5           # ドングルの幅の真ん中の X (左上)
 DG_GRIP_L = 4.5      # 飛び出した部分の上下をつまむ切り欠きの長さ (上の面から)
+
+# ハーフ版 (A1 mini など、180mm 角のプリンタ用): Y = HALF_Y で 2 つに分けて刷り、貼り合わせる
+HALF_Y = 120.0       # 分け目 (つまむ切り欠き Y 83〜117 と、山を避ける。左の詰まった所が約 23mm ある)
+LAP_T = 1.0          # 重ね合わせ: 上下の板の外側 LAP_T を、下の部品 (A) から上へ LAP_L 伸ばす
+LAP_L = 8.0
+PIN_D = 2.0          # 位置合わせのピンの穴 (1.75mm のフィラメントを切って差す)
+PIN_DEPTH = 6.0      # ピンの穴の深さ (片側)
+PIN_Z = (5.0, 13.0)  # ピンの穴の高さ (左の詰まった所に 2 つ)
+BED = 180.0          # プリンタの刷れる大きさ (A1 mini: 180 x 180 x 180)
 
 CAV_H = KB_T + C_Z
 H = FLOOR + CAV_H + CEIL                    # ケースの厚さ
@@ -236,6 +249,50 @@ def case_body(with_rib=True):
     return body
 
 
+def pin_x():
+    """位置合わせのピンの X: 分け目での左の詰まった所 (外の面 X0 から凹みまで) の真ん中"""
+    from shapely.geometry import LineString
+    g = _cavity2d().intersection(LineString([(-50, HALF_Y), (KB_X + 50, HALF_Y)]))
+    return (X0 + g.bounds[0]) / 2
+
+
+def halves(body=None):
+    """ハーフ版: (A 下の部品 Y < HALF_Y、B 上の部品)。上下の板は外側 LAP_T を A から LAP_L 伸ばして重ね合わせる。
+    左の詰まった所に、位置合わせのピンの穴 (両方に PIN_DEPTH)"""
+    body = case_body() if body is None else body
+    big = 400.0
+    region_a = block(-big, -big, big, HALF_Y, -1, H + 1)
+    region_a += block(-big, HALF_Y - 0.01, big, HALF_Y + LAP_L, -1, LAP_T)
+    region_a += block(-big, HALF_Y - 0.01, big, HALF_Y + LAP_L, H - LAP_T, H + 1)
+    a, b = body & region_a, body - region_a
+    from build123d import Cylinder, Align
+    for z in PIN_Z:
+        pin = Pos(pin_x(), HALF_Y, z) * Rot(90, 0, 0) * Cylinder(PIN_D / 2, 2 * PIN_DEPTH,
+                                                                  align=(Align.CENTER, Align.CENTER, Align.CENTER))
+        a, b = a - pin, b - pin
+    return a, b
+
+
+def check_halves(body):
+    """ハーフ版の確かめ: A と B が重ならない・足すと元の形・どちらもプリンタに入る。問題があれば 1"""
+    a, b = halves(body)
+    bad = 0
+    print("■ ハーフ版")
+    ov = (a & b).volume
+    pins = len(PIN_Z) * 3.14159 * (PIN_D / 2) ** 2 * 2 * PIN_DEPTH
+    lost = body.volume - a.volume - b.volume
+    for label, ok, val in [("A と B の重なり (mm3)", ov < 1e-3, f"{ov:.3f}"),
+                           ("元の形との差 = ピンの穴 (mm3)", abs(lost - pins) < 1.0, f"{lost:.1f} (ピンの穴 {pins:.1f})")]:
+        bad += not ok
+        print(f"  {'OK ' if ok else 'NG '} {label}: {val}")
+    for name, part in (("A (下)", a), ("B (上)", b)):
+        s = part.bounding_box().size
+        ok = max(s.X, s.Y, s.Z) <= BED
+        bad += not ok
+        print(f"  {'OK ' if ok else 'NG '} {name} の大きさ: {s.X:.1f} x {s.Y:.1f} x {s.Z:.1f} mm (≦ {BED:.0f})")
+    return bad
+
+
 def port_fit_test():
     """USB の口の試し刷り: コネクタの穴のすき間を 0 / 0.05 / 0.1 / 0.15 にした 4 つの口 (口が上を向く)。
     すき間 0 の口の横に印 1 つ、0.05 に 2 つ … (上の面の小さな丸い窪み)"""
@@ -285,8 +342,25 @@ def fit(out_png):
         ("横 Y=55 (入口と山を通る)", Plane.XZ.offset(-55), lambda p: (p.X, p.Z), (100, 150, -1, H + 1)),
         (f"縦 X={DG_X:.1f} (ドングルを通る)", Plane.YZ.offset(DG_X), lambda p: (p.Y, p.Z), (165, Y1 + 3, -1, H + 1)),
     ]
-    return bc.fit_check({"ケース": body, "ケース (山なし)": body_nr}, {"キーボード": kb, "ドングル": dg}, gaps,
-                        extra_pairs=[("キーボード", "ドングル")], paths=paths, sections=sections, out_png=out_png)
+    r = bc.fit_check({"ケース": body, "ケース (山なし)": body_nr}, {"キーボード": kb, "ドングル": dg}, gaps,
+                     extra_pairs=[("キーボード", "ドングル")], paths=paths, sections=sections, out_png=out_png)
+    bad = check_halves(body)
+    if out_png:
+        _draw_halves(body, out_png.replace(".png", "_half.png"))
+    print("ハーフ版: 問題なし" if not bad else f"ハーフ版: {bad} 件の問題あり")
+    return 1 if (r or bad) else 0
+
+
+def _draw_halves(body, out_png):
+    """ハーフ版の分け目の断面図: 横から (X = ピンの位置・X=80 の板の重ね合わせ)"""
+    a, b = halves(body)
+    lim = (HALF_Y - 12, HALF_Y + 14, -1, H + 1)
+    sections = [
+        (f"縦 X={pin_x():.1f} (ピンの穴を通る)", Plane.YZ.offset(pin_x()), lambda p: (p.Y, p.Z), lim),
+        ("縦 X=80 (上下の板の重ね合わせ)", Plane.YZ.offset(80), lambda p: (p.Y, p.Z), lim),
+    ]
+    bc._draw_sections({"A (下)": a, "B (上)": b}, {}, sections, out_png)
+    print(f"ハーフ版の断面図: {out_png}")
 
 
 def main():
@@ -309,6 +383,10 @@ def main():
             "B11_V3_Yokoire_Port_FitTest.stl": port_fit_test(),
             "B11_V3_Yokoire_Mouth_FitTest.stl": Pos(0, 0, -25) * Rot(90, 0, 0) * mouth_fit_test(),
         }
+        # ハーフ版: A は下の辺を下に、B は分け目を下にして立てる
+        a, b = halves(body)
+        parts["B11_V3_Yokoire_Half_A.stl"] = Pos(0, 0, -Y0) * Rot(90, 0, 0) * a
+        parts["B11_V3_Yokoire_Half_B.stl"] = Pos(0, 0, -HALF_Y) * Rot(90, 0, 0) * b
         for name, shape in parts.items():
             export_stl(shape, str(here / name))
             print(f"出力: {here / name}")
