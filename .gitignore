@@ -4,3 +4,6 @@ ActualPhotos/
 __pycache__/
 *.pyc
 .venv/
+
+# 当たり確認の出力
+3DModel/Case/FitCheck/

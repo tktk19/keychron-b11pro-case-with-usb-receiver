@@ -26,11 +26,14 @@ Keychron B11 Pro を折りたたんだまま入れるケース (build123d)。USB
 実行:
   uv run b11pro_case.py              ケースとキーボード (表示用) を OCP CAD Viewer に表示
   uv run b11pro_case.py --export     STL を出す (本体・ふた・輪郭の試し刷り・ドングルの試し刷り)
+  uv run --with matplotlib b11pro_case.py --fit --no-show
+                                   実物モデル (キーボード・ドングル) を置いて当たりを調べる。FitCheck/fit_check.png に断面図
 """
 import argparse
+import sys
 from pathlib import Path
 
-from build123d import (Align, Axis, Box, Cylinder, Kind, Plane, Polygon, Pos, Rot, chamfer, export_stl, extrude,
+from build123d import (Align, Axis, Box, Compound, Cylinder, ShapeList, Kind, Plane, Polygon, Pos, Rot, chamfer, export_stl, extrude,
                        fillet, offset)
 
 # ==========================================
@@ -141,15 +144,25 @@ def kb_pocket(z0, z1, grow=C_XY):
 
 
 def keyboard_shape():
-    """キーボード (表示用)"""
+    """実物モデル: 折りたたんだキーボード (底に置いた位置)"""
     return kb_pocket(FLOOR, FLOOR + KB_T, grow=0.0)
+
+
+def dongle_shape():
+    """実物モデル: ドングル (凹みの底に置いた位置)。コネクタは飛び出した部分の厚さの真ん中に付いているとする"""
+    yb0 = DG_CY - DG_LEN / 2
+    z0 = H_BASE - DG_BODY_T - DG_C
+    body = block(DG_CX - DG_BODY_W / 2, yb0, DG_CX + DG_BODY_W / 2, yb0 + DG_BODY_L, z0, z0 + DG_BODY_T)
+    zp0 = z0 + (DG_BODY_T - DG_PLUG_T) / 2
+    plug = block(DG_CX - DG_PLUG_W / 2, yb0 + DG_BODY_L, DG_CX + DG_PLUG_W / 2, yb0 + DG_LEN, zp0, zp0 + DG_PLUG_T)
+    return body + plug
 
 
 def dongle_pocket(z_top):
     """ドングルを寝かせて入れる凹み (上の面 z_top から掘る)。コネクタを +Y に向ける"""
     c = DG_C
     yb0 = DG_CY - DG_LEN / 2
-    body = block(DG_CX - DG_BODY_W / 2 - c, yb0 - c, DG_CX + DG_BODY_W / 2 + c, yb0 + DG_BODY_L,
+    body = block(DG_CX - DG_BODY_W / 2 - c, yb0 - c, DG_CX + DG_BODY_W / 2 + c, yb0 + DG_BODY_L + c,
                  z_top - DG_BODY_T - c, z_top + 1)
     # コネクタは飛び出した部分の厚さの真ん中に付いているとして、下へ (DG_BODY_T - DG_PLUG_T) / 2 浮かせる
     zp0 = z_top - DG_BODY_T - c + (DG_BODY_T - DG_PLUG_T) / 2
@@ -209,11 +222,112 @@ def dongle_fit_test():
     return block(x0, y0, x1, y1, 0, h) - dongle_pocket(h)
 
 
+# ==========================================
+# 当たりの確認 (--fit)
+# ==========================================
+FIT_MIN_GAP = 0.15   # これより狭いすき間は「きつい」と出す
+
+
+def _section_xy(shape, z):
+    sec = shape.intersect(Plane.XY.offset(z))
+    return Compound(list(sec)) if isinstance(sec, (list, ShapeList)) else sec
+
+
+def fit_check(out_png=None):
+    """ケース (本体・閉じたふた) に実物モデル (キーボード・ドングル) を置いて、食い込みとすき間を調べる。
+    問題があれば 1 を返す。out_png を渡すと断面図を描く"""
+    base, lid = case_base(), case_lid()
+    kb, dg = keyboard_shape(), dongle_shape()
+    case_parts = {"本体": base, "ふた": lid}
+    things = {"キーボード": kb, "ドングル": dg}
+    bad = 0
+    print("■ 食い込み (体積 mm3。0 でないと入らない)")
+    pairs = [(a, b) for a in things for b in case_parts] + [("キーボード", "ドングル"), ("本体", "ふた")]
+    for a, b in pairs:
+        sa = things.get(a) or case_parts.get(a)
+        sb = things.get(b) or case_parts.get(b)
+        v = (sa & sb).volume
+        ok = v < 1e-3
+        bad += not ok
+        print(f"  {'OK ' if ok else 'NG '} {a} x {b}: {v:.3f}")
+    print("■ すき間 (mm)")
+    rows = []
+    # 横: 物の高さの真ん中で切った断面どうしの距離
+    for name, sh in things.items():
+        bb = sh.bounding_box()
+        zc = (bb.min.Z + bb.max.Z) / 2
+        rows.append((f"{name} の横 (Z={zc:.1f} の断面)", _section_xy(sh, zc).distance_to(_section_xy(base, zc))))
+        rows.append((f"{name} の上 → ふたの裏", (H_BASE) - bb.max.Z))
+    rows.append(("ドングル ↔ キーボード", dg.distance_to(kb)))
+    for label, g in rows:
+        ok = g >= FIT_MIN_GAP - 1e-6
+        bad += not ok
+        print(f"  {'OK ' if ok else 'NG '} {label}: {g:.2f}")
+    if out_png:
+        _draw_sections(base, lid, kb, dg, out_png)
+        print(f"断面図: {out_png}")
+    print("当たりなし" if not bad else f"{bad} 件の問題あり")
+    return 1 if bad else 0
+
+
+def _draw_sections(base, lid, kb, dg, out_png):
+    """断面図: 上から (ドングルの高さ・キーボードの真ん中の高さ) と、ドングルを通る縦の断面 (X と Y)"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    def plot(ax, shape, plane, color, to2d, lw=1.0):
+        try:
+            sec = shape.intersect(plane)
+        except Exception:
+            return
+        if sec is None:
+            return
+        edges = [e for f in sec for e in f.edges()] if isinstance(sec, (list, ShapeList)) else sec.edges()
+        for e in edges:
+            pts = [e.position_at(t / 40) for t in range(41)]
+            ax.plot([to2d(p)[0] for p in pts], [to2d(p)[1] for p in pts], color=color, lw=lw)
+
+    parts = [(base, "#1f77b4", "本体"), (lid, "#2ca02c", "ふた"), (kb, "#444444", "キーボード"), (dg, "#d62728", "ドングル")]
+    ycut = DG_CY + DG_LEN / 2 - DG_PLUG_L / 2        # コネクタを通る
+    views = [
+        (f"上から Z={H_BASE - DG_BODY_T / 2:.1f} (ドングルの高さ)", Plane.XY.offset(H_BASE - DG_BODY_T / 2),
+         lambda p: (p.X, p.Y), None),
+        (f"上から Z={FLOOR + KB_T / 2:.1f} (キーボードの真ん中)", Plane.XY.offset(FLOOR + KB_T / 2),
+         lambda p: (p.X, p.Y), None),
+        (f"縦 Y={ycut:.1f} (ドングルのコネクタを通る、左の端)", Plane.XZ.offset(-ycut), lambda p: (p.X, p.Z),
+         (X0 - 2, 40, -1, H_BASE + LID_T + 1)),
+        (f"縦 X={DG_CX:.1f} (ドングルの真ん中を通る)", Plane.YZ.offset(DG_CX), lambda p: (p.Y, p.Z),
+         (DG_CY - 20, Y1 + 2, -1, H_BASE + LID_T + 1)),
+    ]
+    plt.rcParams["font.family"] = ["Yu Gothic", "Meiryo", "MS Gothic", "sans-serif"]
+    fig, axes = plt.subplots(2, 2, figsize=(16, 14))
+    for ax, (title, plane, to2d, lim) in zip(axes.flat, views):
+        for shape, color, _ in parts:
+            plot(ax, shape, plane, color, to2d)
+        ax.set_title(title)
+        ax.set_aspect("equal")
+        ax.grid(True, lw=0.3)
+        if lim:
+            ax.set_xlim(lim[0], lim[1])
+            ax.set_ylim(lim[2], lim[3])
+    for _, color, name in parts:
+        axes.flat[0].plot([], [], color=color, label=name)
+    axes.flat[0].legend(loc="upper right")
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=80)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Keychron B11 Pro の折りたたみケース")
     ap.add_argument("--export", action="store_true", help="STL を出す")
     ap.add_argument("--no-show", action="store_true", help="ビューアに表示しない")
+    ap.add_argument("--fit", action="store_true", help="実物モデルを置いて当たりを調べる (FitCheck/fit_check.png も描く)")
     args = ap.parse_args()
+    if args.fit:
+        out = Path(__file__).resolve().parent / "FitCheck"
+        out.mkdir(exist_ok=True)
+        sys.exit(fit_check(str(out / "fit_check.png")))
     base, lid = case_base(), case_lid()
     print(f"外形: {X1 - X0:.1f} x {Y1 - Y0:.1f} x {H_BASE + LID_T:.1f} mm (本体の高さ {H_BASE:.1f})")
     if args.export:
@@ -229,9 +343,9 @@ def main():
             print(f"出力: {here / name}")
     if not args.no_show:
         from ocp_vscode import show
-        show(base, Pos(0, 0, 25) * lid, keyboard_shape(),
-             names=["Base", "Lid (浮かせて表示)", "B11 Pro (表示用)"],
-             colors=["#4fc3f7", "#81c784", "#404040"], alphas=[1.0, 0.6, 0.5])
+        show(base, Pos(0, 0, 25) * lid, keyboard_shape(), dongle_shape(),
+             names=["Base", "Lid (浮かせて表示)", "B11 Pro (実物モデル)", "ドングル (実物モデル)"],
+             colors=["#4fc3f7", "#81c784", "#404040", "#e53935"], alphas=[1.0, 0.6, 0.5, 1.0])
 
 
 if __name__ == "__main__":
