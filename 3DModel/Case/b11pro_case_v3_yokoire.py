@@ -81,13 +81,22 @@ DG_NOTCH_R = 2.0     # 段の角の丸み
 DG_X = 9.5           # ドングルの幅の真ん中の X (左上)
 DG_GRIP_L = 4.5      # 飛び出した部分の上下をつまむ切り欠きの長さ (試し刷り用。本番は DG_STICK だけ外へ出すので使わない)
 
+# USB ケーブルの凹み (左の詰まった所。上の面から、折りたたんだケーブルを押し込む)
+CB_D = 3.6           # ケーブルの太さ (実測)。USB-A ↔ C、長さ 52cm (実測)、三つ折りで約 13cm (実測)
+CB_WALL = 2.0        # 凹みとまわり (外の面・キーボードの凹み・ドングルの口) のあいだの壁
+CB_DEPTH = 2 * CB_D + 0.8   # 凹みの深さ (ふちの下から)。ケーブル 2 段
+CB_LIP_T = 1.2       # 口のふちの厚さ (上の面から)
+CB_LIP = 1.0         # 口のふちの張り出し (片側)。押し込んだケーブルが出てこない (★試し刷りで決める)
+CB_MIN_W = 5.0       # これより細い所は凹みにしない (下の端)
+CB_Y0 = 20.0         # 凹みを探す下の端の Y (実際は幅 CB_MIN_W の所から始まる)
+
 # ハーフ版 (A1 mini など、180mm 角のプリンタ用): Y = HALF_Y で 2 つに分けて刷り、貼り合わせる
 HALF_Y = 120.0       # 分け目 (つまむ切り欠き Y 83〜117 と、山を避ける。左の詰まった所が約 23mm ある)
 LAP_T = 1.0          # 重ね合わせ: 上下の板の外側 LAP_T を、下の部品 (A) から上へ LAP_L 伸ばす
 LAP_L = 8.0
 PIN_D = 2.0          # 位置合わせのピンの穴 (1.75mm のフィラメントを切って差す)
 PIN_DEPTH = 6.0      # ピンの穴の深さ (片側)
-PIN_Z = (5.0, 13.0)  # ピンの穴の高さ (左の詰まった所に 2 つ)
+PIN_Z = (3.0, 6.5)   # ピンの穴の高さ (左の詰まった所に 2 つ。上はケーブルの凹みなので、その下に)
 BED = 180.0          # プリンタの刷れる大きさ (A1 mini: 180 x 180 x 180)
 
 CAV_H = KB_T + C_Z
@@ -144,6 +153,24 @@ def mouth_x(y):
 
 
 @lru_cache(None)
+def cable_pocket2d():
+    """ケーブルの凹み (上から見て): 左の詰まった所から、まわりに CB_WALL の壁を残した形。
+    上の端はドングルの口の先から CB_WALL 手前。細い所 (CB_MIN_W 未満) は除く"""
+    from shapely.geometry import box
+    y1 = Y1 - DG_NOTCH + DG_STICK - (bc.DG_LEN + DG_END_C) - CB_WALL
+    reg = _outer2d().buffer(-CB_WALL).difference(_cavity2d().buffer(CB_WALL)).intersection(
+        box(X0 - 1, CB_Y0, KB_X / 2, y1))
+    reg = reg.buffer(-CB_MIN_W / 2, quad_segs=8).buffer(CB_MIN_W / 2, quad_segs=8)
+    return max(getattr(reg, "geoms", [reg]), key=lambda g: g.area)
+
+
+def cable_pocket():
+    """ケーブルの凹み (立体): 深さ CB_DEPTH の凹み + 上の面の口 (ふち CB_LIP の分だけ狭い)"""
+    pk = cable_pocket2d()
+    z_lip = H - CB_LIP_T
+    return _prism(pk, z_lip - CB_DEPTH, z_lip + 0.01) + _prism(pk.buffer(-CB_LIP, quad_segs=8), z_lip, H + 1)
+
+
 def _outer2d():
     """ケースの外形 (上から見て): _body2d() の左上の角を DG_NOTCH の段に削った形。
     ドングルの出した所が段の上に立ち、まわりがあくので上下からつまめる"""
@@ -286,6 +313,7 @@ def case_body(with_rib=True):
     grip = cyl_z(mouth_x, GRIP_Y, -1, H + 1, GRIP_R)
     body -= grip
     body -= _dongle_place() * port_local(crush_h=CRUSH_H if with_rib else 0.0)
+    body -= cable_pocket()
     if with_rib:
         body += rib() - grip
     return body
@@ -365,6 +393,14 @@ def port_fit_test():
     return piece
 
 
+def cable_fit_test():
+    """ケーブルの凹みの試し刷り: 本番の凹みのまわりだけを切り出した形 (凹みの底の板から上、壁 CB_WALL を付けて)。
+    束ねたケーブルを押し込んで、入るか・出てこないか・取り出せるかを見る"""
+    pk = cable_pocket2d()
+    z0 = H - CB_LIP_T - CB_DEPTH - FLOOR
+    return case_body() & _prism(pk.buffer(CB_WALL + 0.01, quad_segs=8), z0, H + 1)
+
+
 def mouth_fit_test():
     """入口の試し刷り: ケースの下の端から Y = MOUTH_TEST_Y1 までを切り出した形 (高さ約 48mm)。
     下の壁が土台になり、キーボードの下の辺がそこに当たって止まる。輪郭 (左下・下の辺)・入口の曲線・山の強さを見る。
@@ -390,6 +426,23 @@ def fit(out_png):
         ("ドングル ↔ キーボードの凹み (壁の厚さ)", dg.distance_to(_prism(_cavity2d(), FLOOR, Z_CEIL)), 1.2),
         ("くさび形のすき間の最大 (参考。{2}の辺、X={1:.0f})".format(*wedge_max()), wedge_max()[0], 0.0),
     ]
+    # ケーブルの凹みのまわりの壁 (凹みは実物モデルを置かず、壁の厚さで見る)
+    cp = cable_pocket()
+    from build123d import Cylinder, Align
+    pins = None
+    for z in PIN_Z:
+        pin = Pos(pin_x(), HALF_Y, z) * Rot(90, 0, 0) * Cylinder(PIN_D / 2, 2 * PIN_DEPTH,
+                                                                  align=(Align.CENTER, Align.CENTER, Align.CENTER))
+        pins = pin if pins is None else pins + pin
+    pk = cable_pocket2d()
+    gaps += [
+        ("ケーブルの凹み ↔ キーボードの凹み (壁の厚さ)", cp.distance_to(_prism(_cavity2d(), FLOOR, Z_CEIL)), CB_WALL - 0.05),
+        ("ケーブルの凹み ↔ ドングルの口 (壁の厚さ)", cp.distance_to(_dongle_place() * port_local(crush_h=0.0)), CB_WALL - 0.05),
+        ("ケーブルの凹み ↔ 外の面 (壁の厚さ)", pk.exterior.distance(_outer2d().exterior), CB_WALL - 0.05),
+        ("ケーブルの凹みの底 ↔ ピンの穴 (ハーフ版)", cp.distance_to(pins), 1.0),
+        ("ケーブルの凹みの底の板 (下の面から)", H - CB_LIP_T - CB_DEPTH, FLOOR),
+        ("ケーブルの凹みの大きさ (参考。Y の範囲)", pk.bounds[3] - pk.bounds[1], 120.0),
+    ]
     paths = [(f"キーボード (+X {t:.0f}mm 戻し)", keyboard_shape(t), "ケース (わざと当てる所なし)") for t in (3, 20, 60, 110, 160)]
     paths += [(f"ドングル (+Y {t:.0f}mm 戻し)", dongle_shape(t), "ケース (わざと当てる所なし)") for t in (3, 10, 25)]
     sections = [
@@ -398,6 +451,9 @@ def fit(out_png):
          (X0 - 3, 45, 150, Y1 + 3)),
         ("横 Y=55 (入口と山を通る)", Plane.XZ.offset(-55), lambda p: (p.X, p.Z), (100, 150, -1, H + 1)),
         (f"縦 X={DG_X:.1f} (ドングルを通る)", Plane.YZ.offset(DG_X), lambda p: (p.Y, p.Z), (165, Y1 + 3, -1, H + 1)),
+        (f"上から Z={H - CB_LIP_T - 1:.1f} (ケーブルの凹み)", Plane.XY.offset(H - CB_LIP_T - 1), lambda p: (p.X, p.Y),
+         (X0 - 3, 40, 40, Y1 + 3)),
+        ("横 Y=140 (ケーブルの凹みを通る)", Plane.XZ.offset(-140), lambda p: (p.X, p.Z), (X0 - 2, 30, -1, H + 1)),
     ]
     # 食い込みは、わざと当てる所なしのケースで見る。奥まで入れたキーボードは山を越えているので、山ありでも見る
     r = bc.fit_check({"ケース (わざと当てる所なし)": body_nr}, {"キーボード": kb, "ドングル": dg}, gaps,
@@ -442,6 +498,8 @@ def main():
             "B11_V3_Yokoire_Port_FitTest.stl": port_fit_test(),
             "B11_V3_Yokoire_Mouth_FitTest.stl": Pos(0, 0, -Y0) * Rot(90, 0, 0) * mouth_fit_test(),   # 下の壁を下に
         }
+        cft = Rot(90, 0, 0) * cable_fit_test()   # 本番と同じ向きに立てる
+        parts["B11_V3_Yokoire_Cable_FitTest.stl"] = Pos(0, 0, -cft.bounding_box().min.Z) * cft
         # ハーフ版: A は下の辺を下に、B は分け目を下にして立てる
         a, b = halves(body)
         parts["B11_V3_Yokoire_Half_A.stl"] = Pos(0, 0, -Y0) * Rot(90, 0, 0) * a
