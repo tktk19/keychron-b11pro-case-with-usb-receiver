@@ -33,6 +33,7 @@ Keychron B11 Pro の折りたたみケース V3「横入れ」型 (build123d)。
                                                 実物モデルを置いて当たりを調べる。FitCheck/v3_yokoire.png に断面図
 """
 import argparse
+import math
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -54,7 +55,7 @@ R_OUT = 6.0          # 外形の角の丸み (上から見て)
 MOUTH_EXTRA = 8.5    # 入口をキーボードの右の辺よりどれだけ先にするか
 LEAD = 0.8           # 入口を広げる量 (差し込みやすく)
 LEAD_L = 3.0         # 入口を広げる長さ
-GRIP_R = 25.0        # 入口のつまむ切り欠きの半径 (キーボードが約 16mm 見える)。2026-12-04 に 17 → 25 (つまみやすく)
+GRIP_R = 25.0        # 入口のつまむ切り欠きの半径 (キーボードが約 16mm 見える)。2026-12-04 に 17 → 25 (つまみやすく)。上下の端は 45° (grip2d)
 GRIP_Y = 100.0       # 切り欠きの中心の Y (入口の曲線の上)
 # 抜け止めの山 (天井の内側から下へ出る。キーボードの右の辺に沿う)
 RIB_H = 1.3          # 天井から出る高さ。C_Z (1.0) を越えた分 (0.3) だけキーボードを押して越える
@@ -92,7 +93,7 @@ CB_MIN_W = 5.0       # これより細い所は凹みにしない (下の端)
 CB_Y0 = 20.0         # 凹みを探す下の端の Y (実際は幅 CB_MIN_W の所から始まる)
 
 # ハーフ版 (A1 mini など、180mm 角のプリンタ用): Y = HALF_Y で 2 つに分けて刷り、貼り合わせる
-HALF_Y = 120.0       # 分け目 (つまむ切り欠き Y 83〜117 と、山を避ける。左の詰まった所が約 23mm ある)
+HALF_Y = 120.0       # 分け目 (山を避ける。左の詰まった所が約 23mm ある。つまむ切り欠きは Y 65〜135 で分け目をまたぐ)
 LAP_T = 1.0          # 重ね合わせ: 上下の板の外側 LAP_T を、下の部品 (A) から上へ LAP_L 伸ばす
 LAP_L = 8.0
 PIN_D = 2.0          # 位置合わせのピンの穴 (1.75mm のフィラメントを切って差す)
@@ -154,6 +155,19 @@ def mouth_x(y):
 
 
 @lru_cache(None)
+def grip2d(cx):
+    """入口のつまむ切り欠き (上から見て): 半径 GRIP_R の丸の、上と下の端を 45° の斜めの線にした形。
+    立てて刷ると丸の上の端が真横の張り出しになるので、45° までにしてサポートなしで刷れるようにする
+    (下の端は張り出しにならないが、見た目をそろえる)"""
+    from shapely.geometry import Point, Polygon as SPoly
+    r, y = GRIP_R, GRIP_Y
+    k = r / math.sqrt(2)
+    L = 2 * r   # 斜めの線を、入口の辺 (cx より右へずれている所もある) の外まで伸ばす
+    tip = SPoly([(cx - k, y + k), (cx - k + L, y + k + L), (cx + 2 * L, y + k + L),
+                 (cx + 2 * L, y - k - L), (cx - k + L, y - k - L), (cx - k, y - k)])
+    return Point(cx, y).buffer(r, quad_segs=32).union(tip)
+
+
 def cable_pocket2d():
     """ケーブルの凹み (上から見て): 左の詰まった所から、まわりに CB_WALL の壁を残した形。
     上の端はドングルの口の先から CB_WALL 手前。細い所 (CB_MIN_W 未満) は除く"""
@@ -314,7 +328,7 @@ def case_body(with_rib=True):
             body -= _prism(g, FLOOR - LEAD, Z_CEIL + LEAD)
     # つまむ切り欠き (入口の曲線の上、上下の面)
     mouth_x = max(x for x, y in _body2d().exterior.coords if abs(y - GRIP_Y) < 3)
-    grip = cyl_z(mouth_x, GRIP_Y, -1, H + 1, GRIP_R)
+    grip = _prism(grip2d(mouth_x), -1, H + 1)
     body -= grip
     body -= _dongle_place() * port_local(crush_h=CRUSH_H if with_rib else 0.0)
     body -= cable_pocket()
