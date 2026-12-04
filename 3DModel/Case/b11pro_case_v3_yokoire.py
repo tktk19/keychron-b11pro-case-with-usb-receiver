@@ -86,7 +86,8 @@ CB_D = 3.6           # ケーブルの太さ (実測)。USB-A ↔ C、長さ 52c
 CB_WALL = 2.0        # 凹みとまわり (外の面・キーボードの凹み・ドングルの口) のあいだの壁
 CB_DEPTH = 2 * CB_D + 0.8   # 凹みの深さ (ふちの下から)。ケーブル 2 段
 CB_LIP_T = 1.2       # 口のふちの厚さ (上の面から)
-CB_LIP = 1.0         # 口のふちの張り出し (片側)。押し込んだケーブルが出てこない (★試し刷りで決める)
+CB_LIP = 2.0         # 口のふちの張り出し (片側)。押し込んだケーブルが出てこない。2026-12-04 に 1.0 → 2.0 (★試し刷りで決める)
+CB_OPEN_MIN = CB_D + 0.2   # 口の幅の最小。これより狭くなる所 (凹みの細い下の端) は口をふさぎ、ふちの下にもぐらせる
 CB_MIN_W = 5.0       # これより細い所は凹みにしない (下の端)
 CB_Y0 = 20.0         # 凹みを探す下の端の Y (実際は幅 CB_MIN_W の所から始まる)
 
@@ -165,10 +166,13 @@ def cable_pocket2d():
 
 
 def cable_pocket():
-    """ケーブルの凹み (立体): 深さ CB_DEPTH の凹み + 上の面の口 (ふち CB_LIP の分だけ狭い)"""
+    """ケーブルの凹み (立体): 深さ CB_DEPTH の凹み + 上の面の口 (ふち CB_LIP の分だけ狭い)。
+    口の幅が CB_OPEN_MIN より狭い所は口にしない (ケーブルが通らないので、ふさいで中へもぐらせる)"""
     pk = cable_pocket2d()
     z_lip = H - CB_LIP_T
-    return _prism(pk, z_lip - CB_DEPTH, z_lip + 0.01) + _prism(pk.buffer(-CB_LIP, quad_segs=8), z_lip, H + 1)
+    r = CB_OPEN_MIN / 2
+    mouth = pk.buffer(-CB_LIP, quad_segs=8).buffer(-r, quad_segs=8).buffer(r, quad_segs=8)
+    return _prism(pk, z_lip - CB_DEPTH, z_lip + 0.01) + _prism(mouth, z_lip, H + 1)
 
 
 def _outer2d():
