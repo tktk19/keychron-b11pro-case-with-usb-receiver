@@ -74,7 +74,10 @@ CRUSH_X = 3.5        # 山の位置 (コネクタの幅の真ん中から ±)
 CRUSH_IN = 1.5       # 山はコネクタの穴の入口から CRUSH_IN 奥から始める (差し始めを楽に)
 DG_C = 0.25          # 飛び出した部分と凹みのすき間 (片側)
 DG_END_C = 0.3       # コネクタの先と口の奥のすき間
-DG_STICK = 4.5       # 飛び出した部分の後ろの端を、上の面からこれだけ外へ出す (つまんで抜くため。4 回目の試し刷りで決めた)
+DG_STICK = 4.5       # 飛び出した部分の後ろの端を、段の面からこれだけ外へ出す (つまんで抜くため。4 回目の試し刷りで決めた)
+DG_NOTCH = DG_STICK + DG_END_C  # 左上の角を、上の面からこれだけ段に削る (出した所が外形の線より内に入る)
+DG_NOTCH_X1 = 22.0   # 段の右の端の X (ドングルの右の端 16.6 + 指の逃げ)
+DG_NOTCH_R = 2.0     # 段の角の丸み
 DG_X = 9.5           # ドングルの幅の真ん中の X (左上)
 DG_GRIP_L = 4.5      # 飛び出した部分の上下をつまむ切り欠きの長さ (試し刷り用。本番は DG_STICK だけ外へ出すので使わない)
 
@@ -141,6 +144,15 @@ def mouth_x(y):
 
 
 @lru_cache(None)
+def _outer2d():
+    """ケースの外形 (上から見て): _body2d() の左上の角を DG_NOTCH の段に削った形。
+    ドングルの出した所が段の上に立ち、まわりがあくので上下からつまめる"""
+    from shapely.geometry import box
+    b = _body2d().difference(box(X0 - 10, Y1 - DG_NOTCH, DG_NOTCH_X1, Y1 + 10))
+    r = DG_NOTCH_R
+    return b.buffer(r, quad_segs=8).buffer(-2 * r, quad_segs=8).buffer(r, quad_segs=8)
+
+
 def _body2d():
     """ケースの外形 (上から): 左は X0 のまっすぐ、右は入口の線 (キーボードの右の曲線に沿う)。角を R_OUT で丸める"""
     from shapely.geometry import Polygon as SPoly
@@ -188,9 +200,9 @@ def keyboard_shape(dx=0.0):
 
 
 def _dongle_place(dy=0.0):
-    """ドングルの座標 → ケースの座標 (コネクタが -Y、飛び出した部分の後ろの端が上の面 + DG_STICK)。
+    """ドングルの座標 → ケースの座標 (コネクタが -Y、飛び出した部分の後ろの端が段の面 + DG_STICK = 上の面 - DG_END_C)。
     dy: 差し込む途中で +Y へ dy 戻した位置"""
-    return Pos(DG_X, Y1 + DG_STICK + dy, DG_Z) * Rot(0, 0, 180)
+    return Pos(DG_X, Y1 - DG_NOTCH + DG_STICK + dy, DG_Z) * Rot(0, 0, 180)
 
 
 def dongle_shape(dy=0.0):
@@ -257,7 +269,7 @@ def rib():
 
 def case_body(with_rib=True):
     """ケース。with_rib=False は、わざと当てる所 (抜け止めの山・USB の口のクラッシュリブ) なし (当たりの確認用)"""
-    body = _prism(_body2d(), 0, H)
+    body = _prism(_outer2d(), 0, H)
     body -= _prism(_cavity2d(), FLOOR, Z_CEIL)
     # 入口を広げる (段): 入口の曲線から LEAD_L 内側まで
     from shapely.geometry import box
