@@ -502,7 +502,8 @@ def main():
             "B11_V3_Yokoire_Port_FitTest.stl": port_fit_test(),
             "B11_V3_Yokoire_Mouth_FitTest.stl": Pos(0, 0, -Y0) * Rot(90, 0, 0) * mouth_fit_test(),   # 下の壁を下に
         }
-        cft = Rot(90, 0, 0) * cable_fit_test()   # 本番と同じ向きに立てる
+        # 口を下にして寝かせる (ふちは最初の層で平らに刷れ、凹みの底は橋渡しで刷る。立てると細い先が下になり倒れやすい)
+        cft = Rot(180, 0, 0) * cable_fit_test()
         parts["B11_V3_Yokoire_Cable_FitTest.stl"] = Pos(0, 0, -cft.bounding_box().min.Z) * cft
         # ハーフ版: A は下の辺を下に、B は分け目を下にして立てる
         a, b = halves(body)
