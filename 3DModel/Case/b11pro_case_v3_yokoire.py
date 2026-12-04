@@ -66,14 +66,17 @@ MOUTH_TEST_Y1 = 45.0  # 入口の試し刷りの上の端 (下の端から約 48
 # USB-A の口 (ドングル)
 DG_PLUG_C = 0.10     # コネクタと口のすき間 (片側)。2026-12-04 の試し刷り: 0.05 はきつくて入らない、0.10 は少しゆるい
 # クラッシュリブ: コネクタの穴の広い面 (12mm の面) に立てる細い山。差すと少しつぶれてコネクタを押さえる (留める仕組み)
-CRUSH_H = 0.20       # 山がコネクタに食い込む量。2026-12-04 の試し刷りで入ったのが 0.20 (★長さ・本数は 4 回目の試し刷りで決める)
+CRUSH_H = 0.20       # 山がコネクタに食い込む量。2026-12-04 の試し刷りで入ったのが 0.20
+CRUSH_L = 5.0        # 山の長さ (コネクタの先の側の 5mm だけ)。2026-12-04 の 4 回目の試し刷りで決めた
+CRUSH_SIDES = (1,)   # 山を付ける広い面 (片方だけ、山 2 本)。同上。ぬるっと入り、奥まで入れると抜けず、つまめばすっと抜ける
 CRUSH_R = 0.5        # 山の丸みの半径
 CRUSH_X = 3.5        # 山の位置 (コネクタの幅の真ん中から ±)
 CRUSH_IN = 1.5       # 山はコネクタの穴の入口から CRUSH_IN 奥から始める (差し始めを楽に)
 DG_C = 0.25          # 飛び出した部分と凹みのすき間 (片側)
-DG_END_C = 0.3       # コネクタの先と口の奥のすき間 / 飛び出した部分の後ろの端と上の面の差
+DG_END_C = 0.3       # コネクタの先と口の奥のすき間
+DG_STICK = 4.5       # 飛び出した部分の後ろの端を、上の面からこれだけ外へ出す (つまんで抜くため。4 回目の試し刷りで決めた)
 DG_X = 9.5           # ドングルの幅の真ん中の X (左上)
-DG_GRIP_L = 4.5      # 飛び出した部分の上下をつまむ切り欠きの長さ (上の面から)
+DG_GRIP_L = 4.5      # 飛び出した部分の上下をつまむ切り欠きの長さ (試し刷り用。本番は DG_STICK だけ外へ出すので使わない)
 
 # ハーフ版 (A1 mini など、180mm 角のプリンタ用): Y = HALF_Y で 2 つに分けて刷り、貼り合わせる
 HALF_Y = 120.0       # 分け目 (つまむ切り欠き Y 83〜117 と、山を避ける。左の詰まった所が約 23mm ある)
@@ -185,9 +188,9 @@ def keyboard_shape(dx=0.0):
 
 
 def _dongle_place(dy=0.0):
-    """ドングルの座標 → ケースの座標 (コネクタが -Y、飛び出した部分の後ろの端が上の面 - DG_END_C)。
+    """ドングルの座標 → ケースの座標 (コネクタが -Y、飛び出した部分の後ろの端が上の面 + DG_STICK)。
     dy: 差し込む途中で +Y へ dy 戻した位置"""
-    return Pos(DG_X, Y1 - DG_END_C + dy, DG_Z) * Rot(0, 0, 180)
+    return Pos(DG_X, Y1 + DG_STICK + dy, DG_Z) * Rot(0, 0, 180)
 
 
 def dongle_shape(dy=0.0):
@@ -197,7 +200,7 @@ def dongle_shape(dy=0.0):
 # ==========================================
 # 形の部品
 # ==========================================
-def port_local(plug_c=DG_PLUG_C, grip_h=None, crush_h=CRUSH_H, through=0.0, crush_l=None, crush_sides=(-1, 1)):
+def port_local(plug_c=DG_PLUG_C, grip_h=None, crush_h=CRUSH_H, through=0.0, crush_l=CRUSH_L, crush_sides=CRUSH_SIDES):
     """USB-A の口 (ドングルの座標: コネクタが +Y、後ろの端が Y=0)。コネクタの穴 + 飛び出した部分の凹み
     + 飛び出した部分を上下からつまむ切り欠き (Z ±grip_h まで抜く)。
     コネクタの穴の広い面 (Z の向きの面) に、crush_h だけコネクタに食い込むクラッシュリブを 4 本残す。
@@ -270,7 +273,7 @@ def case_body(with_rib=True):
     mouth_x = max(x for x, y in _body2d().exterior.coords if abs(y - GRIP_Y) < 3)
     grip = cyl_z(mouth_x, GRIP_Y, -1, H + 1, GRIP_R)
     body -= grip
-    body -= _dongle_place() * port_local(grip_h=H, crush_h=CRUSH_H if with_rib else 0.0)
+    body -= _dongle_place() * port_local(crush_h=CRUSH_H if with_rib else 0.0)
     if with_rib:
         body += rib() - grip
     return body
